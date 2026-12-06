@@ -1,169 +1,43 @@
-<!DOCTYPE html>
-<html lang="fr">
 <head>
+  <!-- Some standard html stuff -->
   <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">  
+  <!-- A short and witty title does the trick -->
   <title>AR Example with Aframe and MindAR</title>
-
+  <!-- Import Scripts for Aframe, mind-ar and Aframe extras for animation -->
   <script src="https://aframe.io/releases/1.7.0/aframe.min.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/mind-ar@1.2.5/dist/mindar-image-aframe.prod.js"></script>
   <script src="https://cdn.jsdelivr.net/gh/c-frame/aframe-extras@7.6.0/dist/aframe-extras.min.js"></script>
 
-  <style>
-    body { margin: 0; overflow: hidden; }
-  </style>
 </head>
 <body>
-
-  <a-scene
-    mindar-image="imageTargetSrc: ./targets.mind; maxTrack: 1; filterMinCF: 0.001; filterBeta: 30; missTolerance: 30;"
-    color-space="sRGB"
-    renderer="colorManagement: true; alpha: true"
-    device-orientation-permission-ui="enabled: false"
+    <!-- Create a Scene and identify the image target -->
+    <a-scene
+    mindar-image="imageTargetSrc: ./targetImage.mind; maxTrack: 1 filterMinCF:0.001; filterBeta:30; missTolerance:30;" 
+    color-space="sRGB" renderer="colorManagement: true, physicallyCorrectLights" 
+    device-orientation-permission-ui="enabled: false" 
     vr-mode-ui="enabled: false"
-    id="scene">
-
-    <a-assets>
-      <a-asset-item id="Planet" response-type="arraybuffer" src="./carte-de-voeaux.glb"></a-asset-item>
-    </a-assets>
-
-    <a-camera position="0 0 0" look-controls="enabled: false"></a-camera>
-
-    <a-entity mindar-image-target="targetIndex: 0">
-
-      <!-- ===================================================================
-           RÉGLAGES (à modifier ICI, dans les attributs de l'entité ci-dessous)
-             position : décalage (x y z)
-             rotation : angles en degrés (x y z)
-             scale    : taille (x y z), plus grand = plus gros
-           =================================================================== -->
-      <a-entity id="holder"
-                position="0 -0.75 0.02"
-                rotation="0 90 0"
-                scale="3.3 3.3 3.3">
-
-        <!-- ===============================================================
-             RÉGLAGES DU MODÈLE
-               opacity : opacité finale, de 0 (invisible) à 1 (opaque)
-               fade    : durée du fondu d'apparition en millisecondes (0 = aucun)
-               slide   : distance de glissement des calques à l'arrivée
-                         (1 = distance d'origine du .glb, 0.15 = plus courte,
-                          0 = pas de glissement)
-               animation-mixer : l'animation joue UNE fois (loop: once) et
-                         redémarre à chaque fois que l'image est détectée
-             =============================================================== -->
-        <a-gltf-model
-          id="DerPlanet"
-          src="#Planet"
-          animation-mixer="loop: once; clampWhenFinished: true"
-          fix-materials="opacity: 1; fade: 1500; slide: 0.15">
-        </a-gltf-model>
-      </a-entity>
-
-    </a-entity>
-  </a-scene>
-
-  <script>
-    AFRAME.registerComponent('fix-materials', {
-      schema: {
-        opacity: { type: 'number', default: 1 },
-        fade:    { type: 'number', default: 1500 },
-        slide:   { type: 'number', default: 0.15 }
-      },
-
-      init: function () {
-        this.meshes = [];
-        this.fadeLeft = 0;
-
-        this.el.addEventListener('model-loaded', () => {
-          this.prepareClips();
-          this.apply();
-        });
-
-        // À chaque détection de l'image : on relance l'animation de départ + le fondu
-        const target = this.el.closest('[mindar-image-target]');
-        if (target) target.addEventListener('targetFound', () => this.restart());
-      },
-
-      update: function () {
-        if (this.el.getObject3D('mesh')) this.apply();
-      },
-
-      // Raccourcit (ou non) la distance de glissement des calques.
-      // Nécessaire car le modèle est agrandi : sans ça, les calques arriveraient
-      // de très loin et trop vite pour qu'on les voie.
-      prepareClips: function () {
-        const root = this.el.getObject3D('mesh');
-        const clips = (root && root.animations) || [];
-        clips.forEach((clip) => {
-          if (clip.userData.slideDone) return;
-          clip.tracks.forEach((t) => {
-            if (t.name.endsWith('.position')) {
-              for (let i = 2; i < t.values.length; i += 3) t.values[i] *= this.data.slide;
-            }
-          });
-          clip.userData.slideDone = true;
-        });
-      },
-
-      apply: function () {
-        const THREE = AFRAME.THREE;
-        const root = this.el.getObject3D('mesh');
-        if (!root) return;
-        this.meshes = [];
-
-        root.traverse((o) => {
-          if (!o.isMesh) return;
-          const old = o.material;
-
-          // Plans sans texture (effets invisibles/blancs du .glb) : on les cache
-          if (!old.map) { o.visible = false; return; }
-
-          if (!o.userData.fixedMat) {
-            const m = new THREE.MeshBasicMaterial({
-              map: old.map,
-              transparent: true,
-              side: THREE.DoubleSide,
-              depthWrite: false,
-              toneMapped: false
-            });
-            m.map.anisotropy = 4;
-            o.userData.fixedMat = m;
-            o.material = m;
-            o.renderOrder = Math.round(-o.position.x * 1000);
-          }
-          this.meshes.push(o);
-        });
-
-        this.setOpacity(this.fadeLeft > 0 ? 0 : this.data.opacity);
-      },
-
-      setOpacity: function (v) {
-        this.meshes.forEach((o) => { o.material.opacity = v; });
-      },
-
-      restart: function () {
-        const el = this.el;
-        // Relance l'animation depuis le début
-        const cfg = el.getAttribute('animation-mixer');
-        if (cfg) {
-          el.removeAttribute('animation-mixer');
-          el.setAttribute('animation-mixer', cfg);
-        }
-        // Relance le fondu d'opacité
-        if (this.data.fade > 0) {
-          this.fadeLeft = this.data.fade;
-          this.setOpacity(0);
-        }
-      },
-
-      tick: function (time, dt) {
-        if (this.fadeLeft <= 0) return;
-        this.fadeLeft = Math.max(0, this.fadeLeft - dt);
-        const p = 1 - this.fadeLeft / this.data.fade;
-        this.setOpacity(this.data.opacity * p);
-      }
-    });
-  </script>
-</body>
-</html>
+    id="scene"
+    >
+        <!-- Load an asset - GLTF Model -->
+        <a-assets>
+        <a-asset-item id="Planet" response-type="arraybuffer" src=".\carte-de-voraux.glb"></a-asset-item>
+        </a-assets>
+        
+        <!-- Add a camera -->
+        <a-camera position="0 0 0" look-controls="enabled: false"></a-camera>
+        
+        <!-- call the entity and load the model -->
+        <!-- define Position, Rotation and Scale of the model -->
+        <a-entity mindar-image-target="targetIndex: 0">
+            <a-gltf-model
+                animation-mixer
+                position="0 0 0.5"
+                rotation="90 0 0"
+                scale="0.5 0.5 0.5"
+                src="#Planet"
+                id="DerPlanet"
+            ></a-gltf-model>
+        </a-entity>
+    </a-scene>
+</body>c
