@@ -15,7 +15,6 @@
 </head>
 <body>
 
-  <!-- ============ SCÈNE AR ============ -->
   <a-scene
     mindar-image="imageTargetSrc: ./targets.mind; maxTrack: 1; filterMinCF: 0.001; filterBeta: 30; missTolerance: 30;"
     color-space="sRGB"
@@ -32,24 +31,32 @@
 
     <a-entity mindar-image-target="targetIndex: 0">
 
-      <!--
-        "holder" = la boîte que tu modifies (position / rotation / échelle).
-        On sépare ça du modèle pour que la rotation et la taille soient
-        toujours appliquées proprement, quelle que soit l'animation du .glb.
-
-        rotation="0 90 0"  -> rotation de 90° autour de l'axe Y (c'est la bonne pour ce modèle)
-        scale="3.3 3.3 3.3" -> taille (plus grand = plus gros)
-        position="0 -0.75 0.02" -> le bas de la carte est posé vers le bas de l'image
-      -->
+      <!-- ===================================================================
+           RÉGLAGES (à modifier ICI, dans les attributs de l'entité ci-dessous)
+             position : décalage (x y z)
+             rotation : angles en degrés (x y z)
+             scale    : taille (x y z), plus grand = plus gros
+           =================================================================== -->
       <a-entity id="holder"
                 position="0 -0.75 0.02"
-                rotation="0 -90 0"
+                rotation="0 90 0"
                 scale="3.3 3.3 3.3">
+
+        <!-- ===============================================================
+             RÉGLAGES DU MODÈLE
+               opacity : opacité finale, de 0 (invisible) à 1 (opaque)
+               fade    : durée du fondu d'apparition en millisecondes (0 = aucun)
+               slide   : distance de glissement des calques à l'arrivée
+                         (1 = distance d'origine du .glb, 0.15 = plus courte,
+                          0 = pas de glissement)
+               animation-mixer : l'animation joue UNE fois (loop: once) et
+                         redémarre à chaque fois que l'image est détectée
+             =============================================================== -->
         <a-gltf-model
           id="DerPlanet"
           src="#Planet"
-          animation-mixer
-          fix-materials="opacity: 1">
+          animation-mixer="loop: once; clampWhenFinished: true"
+          fix-materials="opacity: 1; fade: 1500; slide: 0.15">
         </a-gltf-model>
       </a-entity>
 
@@ -57,27 +64,53 @@
   </a-scene>
 
   <script>
-    /* ------------------------------------------------------------------
-       Composant "fix-materials"
-       Remplace les matériaux du .glb par des matériaux "simples" (sans
-       lumière) qui gardent EXACTEMENT les couleurs, dégradés et
-       transparences des textures, et qui ne cachent plus les calques
-       situés derrière eux (depthWrite: false).
-       ------------------------------------------------------------------ */
     AFRAME.registerComponent('fix-materials', {
-      schema: { opacity: { type: 'number', default: 1 } },
+      schema: {
+        opacity: { type: 'number', default: 1 },
+        fade:    { type: 'number', default: 1500 },
+        slide:   { type: 'number', default: 0.15 }
+      },
 
       init: function () {
-        this.el.addEventListener('model-loaded', () => this.apply());
+        this.meshes = [];
+        this.fadeLeft = 0;
+
+        this.el.addEventListener('model-loaded', () => {
+          this.prepareClips();
+          this.apply();
+        });
+
+        // À chaque détection de l'image : on relance l'animation de départ + le fondu
+        const target = this.el.closest('[mindar-image-target]');
+        if (target) target.addEventListener('targetFound', () => this.restart());
       },
+
       update: function () {
         if (this.el.getObject3D('mesh')) this.apply();
       },
+
+      // Raccourcit (ou non) la distance de glissement des calques.
+      // Nécessaire car le modèle est agrandi : sans ça, les calques arriveraient
+      // de très loin et trop vite pour qu'on les voie.
+      prepareClips: function () {
+        const root = this.el.getObject3D('mesh');
+        const clips = (root && root.animations) || [];
+        clips.forEach((clip) => {
+          if (clip.userData.slideDone) return;
+          clip.tracks.forEach((t) => {
+            if (t.name.endsWith('.position')) {
+              for (let i = 2; i < t.values.length; i += 3) t.values[i] *= this.data.slide;
+            }
+          });
+          clip.userData.slideDone = true;
+        });
+      },
+
       apply: function () {
         const THREE = AFRAME.THREE;
         const root = this.el.getObject3D('mesh');
         if (!root) return;
-        const opacity = this.data.opacity;
+        this.meshes = [];
 
         root.traverse((o) => {
           if (!o.isMesh) return;
@@ -89,19 +122,46 @@
           if (!o.userData.fixedMat) {
             const m = new THREE.MeshBasicMaterial({
               map: old.map,
-              transparent: true,          // active la transparence / les dégradés d'opacité
+              transparent: true,
               side: THREE.DoubleSide,
-              depthWrite: false,          // les zones transparentes ne masquent plus les calques derrière
+              depthWrite: false,
               toneMapped: false
             });
             m.map.anisotropy = 4;
             o.userData.fixedMat = m;
             o.material = m;
-            // Ordre d'affichage : les calques les plus "devant" sont dessinés en dernier
             o.renderOrder = Math.round(-o.position.x * 1000);
           }
-          o.material.opacity = opacity;
+          this.meshes.push(o);
         });
+
+        this.setOpacity(this.fadeLeft > 0 ? 0 : this.data.opacity);
+      },
+
+      setOpacity: function (v) {
+        this.meshes.forEach((o) => { o.material.opacity = v; });
+      },
+
+      restart: function () {
+        const el = this.el;
+        // Relance l'animation depuis le début
+        const cfg = el.getAttribute('animation-mixer');
+        if (cfg) {
+          el.removeAttribute('animation-mixer');
+          el.setAttribute('animation-mixer', cfg);
+        }
+        // Relance le fondu d'opacité
+        if (this.data.fade > 0) {
+          this.fadeLeft = this.data.fade;
+          this.setOpacity(0);
+        }
+      },
+
+      tick: function (time, dt) {
+        if (this.fadeLeft <= 0) return;
+        this.fadeLeft = Math.max(0, this.fadeLeft - dt);
+        const p = 1 - this.fadeLeft / this.data.fade;
+        this.setOpacity(this.data.opacity * p);
       }
     });
   </script>
